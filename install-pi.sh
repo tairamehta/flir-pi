@@ -4,7 +4,7 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 RUN_USER="${SUDO_USER:-$(id -un)}"
 
 sudo apt-get update
-sudo apt-get install -y python3-usb python3-numpy python3-pil python3-opencv libusb-1.0-0
+sudo apt-get install -y python3-usb python3-numpy python3-pil python3-opencv python3-serial python3-gpiozero python3-lgpio libusb-1.0-0
 
 MODEL="$DIR/models/yolox_s.onnx"
 MODEL_SHA="c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063"

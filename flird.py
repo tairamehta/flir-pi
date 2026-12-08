@@ -15,6 +15,10 @@ from PIL import Image, ImageDraw
 
 import detector
 import flirone
+import fusion
+import gas
+import lidar
+import slam
 
 log = logging.getLogger("flird")
 
@@ -326,8 +330,16 @@ h1{font-size:18px;margin:0 0 12px}h2{font-size:12px;letter-spacing:.06em;text-tr
 table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;padding:2px 8px 2px 0;font-weight:400}th{color:#999}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}.dim{color:#999;font-size:13px}
 .links{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px}a{color:#6cf;text-decoration:none}a:hover{text-decoration:underline}
+.map img{width:100%;display:block;background:#111;image-rendering:pixelated;max-height:80vh;object-fit:contain}
+.flag.gas{background:#f44;color:#fff}button{background:#333;color:#eee;border:0;border-radius:6px;padding:6px 12px;font:inherit;cursor:pointer}
 #empty{color:#999}@media(max-width:900px){.card{grid-template-columns:1fr}.side{border-left:0;border-top:1px solid #2a2a2a}}
 </style></head><body><h1>FLIR ONE cameras <span class=dim id=count></span></h1><div id=grid></div><p id=empty hidden>No cameras connected.</p>
+<h1 style="margin-top:20px">Room map and air</h1><div class=card><div class=map><img id=map alt="room map"></div>
+<aside class=side><div class=head><b>Lidar</b><span class=flag id=lflag></span></div>
+<section><h2>Lidar</h2><div class=kv id=lidar></div></section>
+<section><h2>Map</h2><div class=kv id=mapinfo></div><p><button id=reset>Start a new map</button></p></section>
+<section><h2>Gas sensor</h2><div class=head><span class=flag id=gflag></span></div><div class=kv id=gas style="margin-top:8px"></div></section>
+<section><h2>Data</h2><div class=links><a href="/api/status">Everything (JSON)</a><a href="/api/map">Map details (JSON)</a><a href="/map.png">Map picture</a><a href="/api/lidar/scan">Latest lidar scan (JSON)</a><a href="/api/gas">Gas sensor (JSON)</a></div></section></aside></div>
 <script>
 const grid=document.getElementById('grid'),cards={};
 const KIND={person_like:['#00ff78','Person-like'],hot_object:['#ffffff','Hot object'],warm_area:['#5ac8ff','Warm area']};
@@ -361,11 +373,19 @@ const by={};for(const a of an)by[a.serial]=a;const seen=new Set();
 for(const c of cams){seen.add(c.serial);fill(cards[c.serial]||(cards[c.serial]=card(c.serial)),c,by[c.serial])}
 for(const s in cards)if(!seen.has(s)){cards[s].remove();delete cards[s]}
 document.getElementById('count').textContent=cams.length?`(${cams.length})`:'';document.getElementById('empty').hidden=cams.length>0}catch(e){}}
-tick();setInterval(tick,1000);
+const kv=o=>Object.entries(o).map(([k,v])=>`<span>${k}</span><span>${v??'–'}</span>`).join('');
+async function extra(){try{const s=await fetch('/api/status').then(r=>r.json()),l=s.lidar,m=s.map,g=s.gas,$=i=>document.getElementById(i);
+$('lflag').className='flag'+(l.connected?' person':'');$('lflag').textContent=l.connected?'SCANNING':'Not connected';
+$('lidar').innerHTML=kv({Status:l.status,Model:l.model,Health:l.health,'Points per scan':l.points,'Scans per second':l.scans_per_s});
+$('mapinfo').innerHTML=kv({'Open floor mapped':m.mapped_area_m2!==undefined?m.mapped_area_m2+' m²':null,'Robot position':m.pose?`${m.pose.x_m} m, ${m.pose.y_m} m`:null,'Facing':m.pose?m.pose.heading_deg+'°':null,'Distance travelled':m.distance_travelled_m!==undefined?m.distance_travelled_m+' m':null,'Match quality':m.match_quality,'Scans rejected':m.scans_rejected,'People marked':(m.people||[]).length?m.people.map(p=>`P${p.id} (${p.sources.join('+')}${p.in_view?'':', '+Math.round(p.seen_s_ago)+' s ago'})`).join(', '):'none','Radar':s.radar.status});
+$('gflag').className='flag'+(g.gas_detected?' gas':'');$('gflag').textContent=!g.connected?'Sensor not available':g.gas_detected?'GAS DETECTED':'Air clear';
+$('gas').innerHTML=kv({Status:g.status,'Times detected':g.detections,'Last detected':g.last_detected_s_ago!==undefined?g.last_detected_s_ago+' s ago':'never'})}catch(e){}}
+live(document.getElementById('map'),'/map.png',700);document.getElementById('reset').onclick=()=>fetch('/api/map/reset',{method:'POST'});
+tick();setInterval(tick,1000);extra();setInterval(extra,1000);
 </script></body></html>"""
 
 
-def make_handler(manager: Manager):
+def make_handler(manager: Manager, extras: dict):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -410,6 +430,31 @@ def make_handler(manager: Manager):
                     return self._send(json.dumps(manager.list()).encode(), "application/json")
                 if path == "/api/analysis":
                     return self._send(json.dumps(manager.analyses()).encode(), "application/json")
+                if path == "/api/status":
+                    body = {"cameras": manager.list(), "lidar": extras["lidar"].info(),
+                            "map": extras["mapper"].info(), "gas": extras["gas"].info(),
+                            "radar": extras["radar"].latest() or {"status": "not answering"}}
+                    return self._send(json.dumps(body).encode(), "application/json")
+                if path == "/api/lidar":
+                    return self._send(json.dumps(extras["lidar"].info()).encode(), "application/json")
+                if path == "/api/lidar/scan":
+                    return self._send(json.dumps(extras["lidar"].points()).encode(), "application/json")
+                if path == "/api/map":
+                    return self._send(json.dumps(extras["mapper"].info()).encode(), "application/json")
+                if path == "/api/map/grid":
+                    return self._send(json.dumps(extras["mapper"].grid()).encode(), "application/json")
+                if path == "/radar/api/radar":
+                    raw = extras["radar"].latest_raw()
+                    if raw is None:
+                        return self._send(b'{"error": "radar server not answering"}', "application/json", 503)
+                    return self._send(raw, "application/json")
+                if path == "/api/gas":
+                    return self._send(json.dumps(extras["gas"].info()).encode(), "application/json")
+                if path == "/map.png":
+                    png = extras["mapper"].image()
+                    if not png:
+                        return self._send(b"no map yet\n", "text/plain", 503)
+                    return self._send(png, "image/png")
                 parts = path.strip("/").split("/")
                 worker = manager.get(parts[1]) if len(parts) == 3 and parts[0] == "cam" else None
                 if worker is None:
@@ -436,6 +481,16 @@ def make_handler(manager: Manager):
             except (BrokenPipeError, ConnectionResetError):
                 self.close_connection = True
 
+        def do_POST(self):
+            try:
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                if self.path.split("?")[0] == "/api/map/reset":
+                    extras["mapper"].reset()
+                    return self._send(b'{"ok": true}', "application/json")
+                self._send(b"not found\n", "text/plain", 404)
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True
+
     return Handler
 
 
@@ -456,7 +511,20 @@ def main() -> None:
     if manager.detector:
         threading.Thread(target=manager.detect_loop, daemon=True).start()
     log.info("person detection: %s", "model" if manager.detector else "rule (no model installed)")
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(manager))
+    scanner = lidar.FakeLidar() if args.fake else lidar.LidarWorker()
+    radar = fusion.RadarClient()
+
+    def camera_people():
+        for worker in list(manager.workers.values()):
+            if worker.alive and worker.frame is not None and manager.detector:
+                return list(worker.people or []), worker.frame.thermal.shape[1]
+        return [], 160
+
+    mapper = slam.Mapper(scanner, fusion.PeopleMap(), camera_people, radar.people)
+    extras = {"lidar": scanner, "mapper": mapper, "gas": gas.GasWorker(fake=bool(args.fake)), "radar": radar}
+    for worker in extras.values():
+        worker.start()
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(manager, extras))
     server.daemon_threads = True
     log.info("dashboard on http://%s:%d/", args.host, args.port)
     try:

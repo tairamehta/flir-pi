@@ -97,12 +97,36 @@ Limits to know about:
 - With several cameras, each one is checked in turn, so updates get slower.
 - If the detector model is missing, the Pi falls back to the `person_like` rule. The `people_source` field says which one is in use: `model` or `rule`.
 
+## Room map, people on the map, and gas
+
+The same server also reads an RPLIDAR, a radar and a gas sensor if they are plugged in.
+
+**Room map.** The lidar (tested with an RPLIDAR A2M8 on a USB serial adapter) builds a floor plan as the robot moves. The dashboard shows it under "Room map and air". Walls are orange, open floor is grey, and the green dot is the robot. Press "Start a new map" to clear it.
+
+**People on the map.** When the thermal camera sees a person, the Pi works out which direction they are in, then uses the lidar to measure how far away they are in that direction, and marks that spot. If the radar server is running (port 8001), it confirms the person and adds their breathing rate, but only while the robot is standing still. Marks stay on the map and say how long ago the person was last seen.
+
+**Gas sensor.** An MQ gas sensor's digital pin on GPIO 17 is read ten times a second. The dashboard shows "GAS DETECTED" or "Air clear".
+
+Limits to know about:
+
+- The camera, radar and lidar must all face forward on the robot. If they do not, people are marked in the wrong place. The angles are set at the top of `fusion.py`.
+- Placing people has been tested with simulated data only, not with a real person.
+- Mapping while moving has been tested in simulation. With the real lidar it has only been tested standing still.
+- There is no loop closing, so the map drifts on long runs.
+- The gas sensor only says yes or no. The level is set by the small dial on the sensor board.
+
 ## Getting the data
 
 | Address | What you get |
 |---|---|
 | `/api/cameras` | List of cameras with temperatures |
 | `/api/analysis` | Hot spots and people for every camera |
+| `/api/status` | Everything in one reply: cameras, lidar, map, gas, radar |
+| `/api/map/grid` | The room map as a grid, with the robot's position and people |
+| `/api/map` | Map details without the grid |
+| `/map.png` | Picture of the room map |
+| `/api/lidar/scan` | Latest lidar scan as angle and distance pairs |
+| `/api/gas` | Gas sensor state |
 | `/cam/SERIAL/analysis` | People, hot spots and an 8 by 6 grid of zone temperatures |
 | `/cam/SERIAL/celsius.json` | Temperature of every pixel, as rows of numbers |
 | `/cam/SERIAL/thermal.jpg` | Thermal picture |
@@ -120,6 +144,10 @@ To log temperatures to a file, add `--csv temps.csv` to the `ExecStart` line in 
 - `flirone.py` talks to the camera over USB.
 - `flird.py` is the web server and dashboard.
 - `detector.py` finds people in the thermal picture.
+- `lidar.py` reads the RPLIDAR.
+- `slam.py` builds the room map and tracks the robot's position.
+- `fusion.py` places people on the map using the camera, lidar and radar.
+- `gas.py` reads the gas sensor.
 - `install-pi.sh` sets everything up on the Pi.
 
 ## Credit and licence
